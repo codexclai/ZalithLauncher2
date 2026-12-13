@@ -61,21 +61,27 @@ jobs:
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
-      - name: Generate a new release signing key
+      - name: Generate and verify a new release signing key
+        shell: bash
         run: |
           set -euo pipefail
-          store_password="$(openssl rand -hex 24)"
-          key_password="$(openssl rand -hex 24)"
+          signing_password="$(openssl rand -hex 32)"
           mkdir -p ZalithLauncher
           rm -f ZalithLauncher/zalith_launcher.jks
           keytool -genkeypair -noprompt -keystore ZalithLauncher/zalith_launcher.jks \
-            -storepass "$store_password" -keypass "$key_password" \
+            -storetype JKS -storepass "$signing_password" -keypass "$signing_password" \
             -alias movtery_zalith -keyalg RSA -keysize 3072 -validity 10000 \
             -dname "CN=ZalithLauncher Custom Build, OU=Android, O=Local Build, C=LK"
-          echo "::add-mask::$store_password"
-          echo "::add-mask::$key_password"
-          echo "STORE_PASSWORD=$store_password" >> "$GITHUB_ENV"
-          echo "KEY_PASSWORD=$key_password" >> "$GITHUB_ENV"
+          # Prove the exact store and private-key password work before Gradle packages.
+          keytool -list -v -keystore ZalithLauncher/zalith_launcher.jks \
+            -storetype JKS -storepass "$signing_password" -alias movtery_zalith \
+            -keypass "$signing_password" >/dev/null
+          test -s ZalithLauncher/zalith_launcher.jks
+          echo "::add-mask::$signing_password"
+          {
+            echo "STORE_PASSWORD=$signing_password"
+            echo "KEY_PASSWORD=$signing_password"
+          } >> "$GITHUB_ENV"
 
       - name: Prepare verified official legal documents
         run: |
