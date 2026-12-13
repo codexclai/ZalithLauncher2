@@ -45,7 +45,7 @@ object RendererSettings : SettingsRegistry() {
     /**
      * 图形 API（Minecraft 26.2+）
      */
-    val graphicsApi = enumSetting("graphicsApi", GraphicsApi.DEFAULT_OPENGL)
+    val graphicsApi = enumSetting("graphicsApi", GraphicsApi.DEFAULT)
 
     /**
      * 分辨率
