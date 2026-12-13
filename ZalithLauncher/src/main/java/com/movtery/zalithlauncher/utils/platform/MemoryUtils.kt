@@ -72,7 +72,7 @@ fun getMaxMemoryForSettings(context: Context): Int {
         //To have a minimum for the device to breathe
         (deviceRam - (if (deviceRam < 3064) 800 else 1024)).toInt()
     }
-    return maxRam
+    return min(maxRam, 1256)
 }
 
 /**
