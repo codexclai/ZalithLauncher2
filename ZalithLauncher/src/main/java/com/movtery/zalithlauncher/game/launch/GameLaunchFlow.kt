@@ -34,6 +34,7 @@ import com.movtery.zalithlauncher.game.account.isReloginRequired
 import com.movtery.zalithlauncher.game.account.microsoft.validateAccessToken
 import com.movtery.zalithlauncher.game.account.refreshMicrosoft
 import com.movtery.zalithlauncher.game.download.game.GameLibDownloader
+import com.movtery.zalithlauncher.game.plugin.driver.DriverPluginManager
 import com.movtery.zalithlauncher.game.renderer.RendererInterface
 import com.movtery.zalithlauncher.game.renderer.Renderers
 import com.movtery.zalithlauncher.game.renderer.detectFpeEmulatorMods
@@ -53,10 +54,12 @@ import com.movtery.zalithlauncher.game.version.installed.utils.isLowerVer
 import com.movtery.zalithlauncher.game.version.mod.AllModReader
 import com.movtery.zalithlauncher.game.version.mod.isEnabled
 import com.movtery.zalithlauncher.game.versioninfo.models.GameManifest
+import com.movtery.zalithlauncher.setting.RendererSettings
 import com.movtery.zalithlauncher.ui.activities.runGame
 import com.movtery.zalithlauncher.ui.androidText
 import com.movtery.zalithlauncher.utils.GSON
 import com.movtery.zalithlauncher.utils.device.VulkanCheckRequest
+import com.movtery.zalithlauncher.utils.device.VulkanRequirements
 import com.movtery.zalithlauncher.utils.network.isNetworkAvailable
 import com.movtery.zalithlauncher.utils.string.getMessageOrToString
 import com.movtery.zalithlauncher.viewmodel.ErrorViewModel
@@ -359,19 +362,40 @@ class GameLaunchFlow(scope: CoroutineScope) {
         val previousBackend = MCOptions.getPreferredGraphicsBackend(version)?.lowercase()
         val hasNativeVulkan = version.hasVulkanBackend()
 
+        val selectedDriver = runCatching {
+            DriverPluginManager.getDriver(version.getDriver())
+        }.getOrNull()
+        val autoAttemptKey = listOf(
+            version.getVersionName(),
+            selectedDriver?.id.orEmpty(),
+            selectedDriver?.appVersion.orEmpty(),
+            selectedDriver?.lib.orEmpty(),
+            selectedDriver?.gpu?.id.orEmpty(),
+            VulkanRequirements.VULKAN_REQUIREMENTS_VERSION.toString()
+        ).joinToString("|")
+        val previousAutoAttempt = RendererSettings.nativeVulkanAutoAttempt.getValue()
+        val autoAttemptAlreadyHandled = previousAutoAttempt == autoAttemptKey
+        val manuallyPinnedOpenGl = previousBackend == "opengl" && previousAutoAttempt.isEmpty()
+        val autoVulkanWasResetAfterFailure =
+            graphicsApi == GraphicsApi.DEFAULT &&
+                    autoAttemptAlreadyHandled &&
+                    previousBackend != "vulkan"
+
         /*
-         * Minecraft 26.2+ has its own Vulkan renderer. When the launcher is in
-         * automatic mode, prefer that native backend only after the selected
-         * Vulkan driver passes Zalith's version-specific capability check.
+         * Minecraft 26.2/26.3 uses OpenGL for "default". To use its native
+         * Vulkan backend, Zalith must write "vulkan" explicitly after the
+         * selected driver passes this game's version-specific capability test.
          *
-         * An explicit OpenGL preference is respected. An explicit Vulkan
-         * preference is attempted, but safely falls back to OpenGL when the
-         * selected driver does not meet Minecraft's requirements.
+         * Minecraft resets the option to "default" after a failed Vulkan
+         * startup. Remembering the automatic attempt prevents Zalith from
+         * immediately forcing the same crashing backend on every next launch.
+         * A different driver package/version or a new requirements profile
+         * permits a fresh automatic attempt.
          */
         val shouldProbeVulkan = hasNativeVulkan && when (graphicsApi) {
             GraphicsApi.OPENGL -> false
             GraphicsApi.DEFAULT_OPENGL -> previousBackend == "vulkan"
-            GraphicsApi.DEFAULT -> true
+            GraphicsApi.DEFAULT -> !autoVulkanWasResetAfterFailure && !manuallyPinnedOpenGl
             GraphicsApi.VULKAN -> true
         }
 
@@ -388,7 +412,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
         val useNativeVulkan = when (graphicsApi) {
             GraphicsApi.OPENGL -> false
             GraphicsApi.DEFAULT_OPENGL -> previousBackend == "vulkan" && vulkanSupported
-            GraphicsApi.DEFAULT -> vulkanSupported
+            GraphicsApi.DEFAULT ->
+                shouldProbeVulkan && vulkanSupported
             GraphicsApi.VULKAN -> vulkanSupported
         }
 
@@ -398,12 +423,18 @@ class GameLaunchFlow(scope: CoroutineScope) {
                     MCOptions.setPreferredGraphicsBackend(version, "opengl")
                 }
                 GraphicsApi.DEFAULT -> {
-                    // Keep Minecraft's own crash-aware automatic selection.
-                    // PanVK must pass Zalith's version-specific capability check first.
                     MCOptions.setPreferredGraphicsBackend(
                         version,
-                        if (useNativeVulkan) "default" else "opengl"
+                        if (useNativeVulkan) "vulkan" else "opengl"
                     )
+                    if (shouldProbeVulkan) {
+                        RendererSettings.nativeVulkanAutoAttempt.save(autoAttemptKey)
+                    }
+                    if (autoVulkanWasResetAfterFailure) {
+                        Logger.warning(TAG, "Minecraft previously reset its native Vulkan preference after a failed startup; keeping OpenGL until the selected driver or Vulkan requirements change.")
+                    } else if (manuallyPinnedOpenGl) {
+                        Logger.info(TAG, "Respecting the existing OpenGL selection for this Minecraft version.")
+                    }
                 }
                 GraphicsApi.DEFAULT_OPENGL -> {
                     if (previousBackend != "vulkan" || !useNativeVulkan) {
@@ -434,4 +465,4 @@ class GameLaunchFlow(scope: CoroutineScope) {
             throw LaunchRendererDeclined()
         }
     }
-}
+}}
