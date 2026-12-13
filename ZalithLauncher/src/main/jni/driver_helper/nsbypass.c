@@ -32,6 +32,7 @@ typedef struct android_namespace_t* (*ld_android_create_namespace_t)(
 typedef bool (*ld_android_link_namespaces_t)(struct android_namespace_t* namespace_from,
                                               struct android_namespace_t* namespace_to,
                                               const char* shared_libs_sonames);
+typedef struct android_namespace_t* (*ld_android_get_exported_namespace_t)(const char* name);
 
 static ld_android_create_namespace_t android_create_namespace = NULL;
 static struct android_namespace_t* driver_namespace = NULL;
@@ -96,17 +97,28 @@ bool linker_ns_load(const char* lib_search_path) {
         return false;
     }
 
-    size_t full_path_size = strlen(SEARCH_PATH) + strlen(lib_search_path) + 2;
+    /*
+     * Android keeps vendor graphics HAL dependencies in the SP-HAL namespace.
+     * Include the standard vendor library directories as a fallback for devices
+     * whose linker configuration exposes those paths to isolated app namespaces.
+     */
+    static const char* vendor_paths =
+        "/vendor/lib64:/odm/lib64:"
+        "/vendor/lib64/egl:/vendor/lib64/hw:"
+        "/odm/lib64/egl:/odm/lib64/hw";
+    size_t full_path_size = strlen(SEARCH_PATH) + strlen(lib_search_path) +
+                            strlen(vendor_paths) + 3;
     char* full_path = (char*)malloc(full_path_size);
     if (!full_path) {
         set_linker_error("out of memory creating driver namespace path");
         dlclose(ld_android_handle);
         return false;
     }
-    snprintf(full_path, full_path_size, "%s:%s", SEARCH_PATH, lib_search_path);
+    snprintf(full_path, full_path_size, "%s:%s:%s", SEARCH_PATH,
+             lib_search_path, vendor_paths);
 
     driver_namespace = create_namespace_local("driver_namespace", full_path, full_path, 3,
-                                               "/system/:/data/:/vendor/:/apex/:/system_ext", NULL);
+                                               "/system/:/data/:/vendor/:/odm/:/apex/:/system_ext", NULL);
     free(full_path);
     if (!driver_namespace) {
         set_linker_error("Android linker refused to create the isolated driver namespace");
@@ -118,6 +130,45 @@ bool linker_ns_load(const char* lib_search_path) {
     android_link_namespaces(driver_namespace, NULL, "ld-android.so");
     android_link_namespaces(driver_namespace, NULL, "libnativeloader.so");
     android_link_namespaces(driver_namespace, NULL, "libnativeloader_lazy.so");
+
+    /*
+     * libvulkan.so on some OEM builds has a DT_NEEDED dependency on a private
+     * vendor GPU library (Samsung's build reports libgpud_sys.so). That library
+     * belongs to Android's sphal namespace, not the app's default namespace.
+     * Link this exact SONAME to sphal so its own transitive dependencies remain
+     * resolved by the platform's vendor linker configuration.
+     */
+    void* dl_android_handle = loader_dlopen("libdl_android.so", RTLD_NOW, &dlopen);
+    if (dl_android_handle) {
+        ld_android_get_exported_namespace_t get_exported_namespace =
+            (ld_android_get_exported_namespace_t)dlsym(
+                dl_android_handle, "android_get_exported_namespace");
+        if (get_exported_namespace) {
+            struct android_namespace_t* sphal_namespace = get_exported_namespace("sphal");
+            if (sphal_namespace) {
+                if (!android_link_namespaces(driver_namespace, sphal_namespace,
+                                             "libgpud_sys.so")) {
+                    const char* error = dlerror();
+                    __android_log_print(ANDROID_LOG_WARN, "DriverSupp",
+                        "Could not link libgpud_sys.so to sphal namespace: %s",
+                        error ? error : "linker rejected namespace link");
+                } else {
+                    __android_log_print(ANDROID_LOG_INFO, "DriverSupp",
+                        "Linked vendor GPU dependency libgpud_sys.so through sphal");
+                }
+            } else {
+                __android_log_print(ANDROID_LOG_WARN, "DriverSupp",
+                    "The Android sphal namespace is not exported; using vendor search paths");
+            }
+        } else {
+            __android_log_print(ANDROID_LOG_WARN, "DriverSupp",
+                "android_get_exported_namespace is unavailable; using vendor search paths");
+        }
+        dlclose(dl_android_handle);
+    } else {
+        __android_log_print(ANDROID_LOG_WARN, "DriverSupp",
+            "libdl_android.so unavailable while preparing vendor GPU namespace link");
+    }
 
     dlclose(ld_android_handle);
     return true;
