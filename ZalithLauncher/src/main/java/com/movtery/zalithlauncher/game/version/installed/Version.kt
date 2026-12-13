@@ -30,7 +30,6 @@ import com.movtery.zalithlauncher.BuildKeys
 import com.movtery.zalithlauncher.context.GlobalContext
 import com.movtery.zalithlauncher.game.launch.LogName
 import com.movtery.zalithlauncher.game.path.getVersionsHome
-import com.movtery.zalithlauncher.game.plugin.driver.DriverPluginManager
 import com.movtery.zalithlauncher.game.renderer.SimpleRendererInfo
 import com.movtery.zalithlauncher.game.support.touch_controller.VibrationHandler
 import com.movtery.zalithlauncher.path.PathManager
@@ -43,7 +42,6 @@ import com.movtery.zalithlauncher.utils.GSON
 import com.movtery.zalithlauncher.utils.file.readText
 import com.movtery.zalithlauncher.utils.logging.Logger
 import com.movtery.zalithlauncher.utils.platform.getMaxMemoryForSettings
-import com.movtery.zalithlauncher.utils.platform.getTotalMemory
 import com.movtery.zalithlauncher.utils.string.isNotEmptyOrBlank
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,6 +52,7 @@ import java.util.zip.ZipFile
 import kotlin.math.min
 
 private const val TAG = "Version"
+private const val MAX_GAME_HEAP_MB = 1256
 
 /**
  * Minecraft 版本，由版本名称进行区分
@@ -258,18 +257,11 @@ class Version(
             min(it, getMaxMemoryForSettings(context))
         } ?: GameSettings.ramAllocation.getOrMin()
 
-        // PanVK's mobile guidance recommends a ~600 MiB Java heap on devices
-        // with 4 GiB RAM or less because the Mali GPU shares system memory.
-        // Apply this only when PanVK is actually the selected driver, preserve
-        // lower user values, and leave larger-RAM devices/user allocations alone.
-        val panvkSelected = !isZinkPreferSystemDriverEnabled() &&
-                runCatching { DriverPluginManager.getDriver(getDriver()).lib == "libvulkan_panfrost.so" }
-                    .getOrDefault(false)
-        val lowMemoryDevice = getTotalMemory(context) <= 4L * 1024L * 1024L * 1024L
-        val applied = if (panvkSelected && lowMemoryDevice) min(requested, 600) else requested
-
+        // Bound Minecraft's Java heap. This is an Xmx cap, not a hard limit on
+        // native graphics/JVM memory or Android's total process RSS.
+        val applied = min(requested, MAX_GAME_HEAP_MB)
         if (applied != requested) {
-            Logger.info(TAG, "PanVK low-memory safety cap: requested ${requested} MiB, using ${applied} MiB on a device with 4 GiB RAM or less.")
+            Logger.info(TAG, "Minecraft Java heap cap: requested ${requested} MiB, using ${applied} MiB (maximum ${MAX_GAME_HEAP_MB} MiB).")
         }
         return applied
     }
