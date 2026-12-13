@@ -341,9 +341,11 @@ abstract class Launcher(
         args.purgeArg("-XX:ActiveProcessorCount")
 
         //Add automatically generated args
-        val ramAllocationString = ramAllocation.toString()
-        args.add("-Xms${ramAllocationString}M")
-        args.add("-Xmx${ramAllocationString}M")
+        val maxHeap = ramAllocation.coerceAtMost(1256).coerceAtLeast(256)
+        // Start with a smaller committed heap; allow Minecraft to grow only as needed.
+        val initialHeap = minOf(384, maxHeap)
+        args.add("-Xms${initialHeap}M")
+        args.add("-Xmx${maxHeap}M")
 
         args.add("-Dorg.lwjgl.openal.libname=${PathManager.DIR_NATIVE_LIB}/libopenal.so")
 
