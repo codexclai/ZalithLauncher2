@@ -73,6 +73,19 @@ jobs:
           "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='com.movtery.zalithlauncher.v2'"
           "$build_tools/apksigner" verify --verbose "$apk"
 
+          # Do not ship an APK that cannot update the official Zalith 2.9.3 install.
+          curl -fL --retry 3 -o /tmp/zalith-upstream-2.9.3.apk \
+            "https://github.com/ZalithLauncher/ZalithLauncher2/releases/download/2.9.3/ZalithLauncher-2.9.3-arm64-v8a.apk"
+          built_cert="$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          upstream_cert="$("$build_tools/apksigner" verify --print-certs /tmp/zalith-upstream-2.9.3.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          test -n "$built_cert"
+          test -n "$upstream_cert"
+          if [ "$built_cert" != "$upstream_cert" ]; then
+            echo "::error::Release signing certificate does not match official Zalith 2.9.3; refusing to publish an APK that cannot update the existing installation."
+            exit 1
+          fi
+          echo "Verified: release APK uses the same signing certificate as official Zalith 2.9.3."
+
       - name: Upload final release candidate
         uses: actions/upload-artifact@v7
         with:
