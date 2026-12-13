@@ -13,8 +13,6 @@ jobs:
   build-arm64-release:
     runs-on: ubuntu-latest
     env:
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
       OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
       LEGAL_DOCS_TOKEN: ${{ secrets.LEGAL_DOCS_TOKEN }}
