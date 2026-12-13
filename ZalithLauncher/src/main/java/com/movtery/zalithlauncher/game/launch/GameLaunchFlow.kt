@@ -43,6 +43,7 @@ import com.movtery.zalithlauncher.game.support.lwjgl3ify.patchLwjgl3ifyIfNeeded
 import com.movtery.zalithlauncher.game.version.download.BaseMinecraftDownloader
 import com.movtery.zalithlauncher.game.version.download.DownloadMode
 import com.movtery.zalithlauncher.game.version.download.MinecraftDownloader
+import com.movtery.zalithlauncher.game.version.installed.GraphicsApi
 import com.movtery.zalithlauncher.game.version.installed.Version
 import com.movtery.zalithlauncher.game.version.installed.VersionFolders
 import com.movtery.zalithlauncher.game.version.installed.VersionInfoParser
@@ -354,14 +355,73 @@ class GameLaunchFlow(scope: CoroutineScope) {
         val renderer = Renderers.setCurrentRenderer(version.getRenderer())
         val minecraftVersion = version.getVersionInfo()?.minecraftVersion
         val mcVer = minecraftVersion ?: version.getVersionName()
+        val graphicsApi = version.getGraphicsApi()
+        val previousBackend = MCOptions.getPreferredGraphicsBackend(version)?.lowercase()
+        val hasNativeVulkan = version.hasVulkanBackend()
 
-        // 设备完全支持 Vulkan 时，游戏走 Vulkan 后端渲染，跳过渲染器的版本支持检查
-        if (version.hasVulkanBackend()) {
+        /*
+         * Minecraft 26.2+ has its own Vulkan renderer. When the launcher is in
+         * automatic mode, prefer that native backend only after the selected
+         * Vulkan driver passes Zalith's version-specific capability check.
+         *
+         * An explicit OpenGL preference is respected. An explicit Vulkan
+         * preference is attempted, but safely falls back to OpenGL when the
+         * selected driver does not meet Minecraft's requirements.
+         */
+        val shouldProbeVulkan = hasNativeVulkan && when (graphicsApi) {
+            GraphicsApi.OPENGL -> false
+            GraphicsApi.DEFAULT_OPENGL -> previousBackend == "vulkan"
+            GraphicsApi.DEFAULT -> previousBackend != "opengl"
+            GraphicsApi.VULKAN -> true
+        }
+
+        val vulkanSupported = if (shouldProbeVulkan) {
             val request = VulkanCheckRequest(
                 driverId = version.getDriver(),
                 useCustomDriver = !version.isZinkPreferSystemDriverEnabled()
             )
-            if (ensureVulkanSupported(minecraftVersion, request)) return
+            ensureVulkanSupported(minecraftVersion, request)
+        } else {
+            false
+        }
+
+        val useNativeVulkan = when (graphicsApi) {
+            GraphicsApi.OPENGL -> false
+            GraphicsApi.DEFAULT_OPENGL -> previousBackend == "vulkan" && vulkanSupported
+            GraphicsApi.DEFAULT -> previousBackend != "opengl" && vulkanSupported
+            GraphicsApi.VULKAN -> vulkanSupported
+        }
+
+        if (hasNativeVulkan) {
+            when (graphicsApi) {
+                GraphicsApi.OPENGL -> {
+                    MCOptions.setPreferredGraphicsBackend(version, "opengl")
+                }
+                GraphicsApi.DEFAULT -> {
+                    MCOptions.setPreferredGraphicsBackend(
+                        version,
+                        if (useNativeVulkan) "vulkan" else "opengl"
+                    )
+                }
+                GraphicsApi.DEFAULT_OPENGL -> {
+                    when {
+                        previousBackend == null ->
+                            MCOptions.setPreferredGraphicsBackend(version, "opengl", onlyIfMissing = true)
+                        previousBackend == "vulkan" && !useNativeVulkan ->
+                            MCOptions.setPreferredGraphicsBackend(version, "opengl")
+                    }
+                }
+                GraphicsApi.VULKAN -> {
+                    MCOptions.setPreferredGraphicsBackend(
+                        version,
+                        if (useNativeVulkan) "vulkan" else "opengl"
+                    )
+                }
+            }
+        }
+
+        if (useNativeVulkan) {
+            return
         }
 
         val loaded = loadRenderer(renderer, version)
