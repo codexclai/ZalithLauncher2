@@ -19,8 +19,6 @@ jobs:
     env:
       OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -63,18 +61,19 @@ jobs:
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
-      - name: Verify official release signing credentials
-        env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Generate a new release signing key
         run: |
           set -euo pipefail
-          test -n "$STORE_PASSWORD" || { echo "::error::Missing STORE_PASSWORD Actions secret."; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "::error::Missing KEY_PASSWORD Actions secret."; exit 1; }
-          keytool -list -keystore ZalithLauncher/zalith_launcher.jks -storepass "$STORE_PASSWORD" -alias movtery_zalith >/dev/null
-          keytool -certreq -alias movtery_zalith -keystore ZalithLauncher/zalith_launcher.jks -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -file /tmp/zalith-signing-preflight.csr -noprompt >/dev/null
-          rm -f /tmp/zalith-signing-preflight.csr
-          echo "Official release signing credentials are valid."
+          store_password="$(openssl rand -hex 24)"
+          key_password="$(openssl rand -hex 24)"
+          keytool -genkeypair -noprompt -keystore ZalithLauncher/zalith_launcher.jks \
+            -storepass "$store_password" -keypass "$key_password" \
+            -alias movtery_zalith -keyalg RSA -keysize 3072 -validity 10000 \
+            -dname "CN=ZalithLauncher Custom Build, OU=Android, O=Local Build, C=LK"
+          echo "::add-mask::$store_password"
+          echo "::add-mask::$key_password"
+          echo "STORE_PASSWORD=$store_password" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$key_password" >> "$GITHUB_ENV"
 
       - name: Prepare verified official legal documents
         run: |
@@ -108,16 +107,10 @@ jobs:
           "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='com.movtery.zalithlauncher.v2'"
           "$build_tools/apksigner" verify --verbose "$apk"
 
-          # Do not ship an APK that cannot update the official Zalith 2.9.3 install.
           built_cert="$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          upstream_cert="$("$build_tools/apksigner" verify --print-certs /tmp/zalith-upstream-2.9.3.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           test -n "$built_cert"
-          test -n "$upstream_cert"
-          if [ "$built_cert" != "$upstream_cert" ]; then
-            echo "::error::Release signing certificate does not match official Zalith 2.9.3; refusing to publish an APK that cannot update the existing installation."
-            exit 1
-          fi
-          echo "Verified: release APK uses the same signing certificate as official Zalith 2.9.3."
+          echo "Verified: release APK is signed with the newly generated custom release key ($built_cert)."
+          echo "::warning::This signature differs from official Zalith. Uninstall the official app before installing this build; uninstalling may erase launcher data."
 
       - name: Upload final release candidate
         uses: actions/upload-artifact@v7
