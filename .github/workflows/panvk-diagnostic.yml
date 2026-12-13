@@ -22,8 +22,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;25.2.9519653
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
@@ -43,12 +45,10 @@ jobs:
           chmod +x "$HOME/.cargo/bin"/cargo-ndk*
           cargo ndk --version
 
-      - name: Setup Android NDK
+      - name: Configure Android NDK
         run: |
           ndk="$ANDROID_HOME/ndk/25.2.9519653"
-          if [ ! -f "$ndk/source.properties" ]; then
-            sdkmanager --install "ndk;25.2.9519653"
-          fi
+          test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
       - name: Build ARM64 debug APK
