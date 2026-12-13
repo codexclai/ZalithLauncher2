@@ -48,6 +48,12 @@ object RendererSettings : SettingsRegistry() {
     val graphicsApi = enumSetting("graphicsApi", GraphicsApi.DEFAULT)
 
     /**
+     * Remember the last automatic native-Vulkan attempt so a Minecraft startup
+     * fallback to Default/OpenGL is not overridden into a crash loop.
+     */
+    val nativeVulkanAutoAttempt = stringSetting("nativeVulkanAutoAttempt", "")
+
+    /**
      * 分辨率
      */
     val resolutionRatio = intSetting("resolutionRatio", 100, 25..300)
