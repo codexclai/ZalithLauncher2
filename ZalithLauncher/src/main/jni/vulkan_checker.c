@@ -287,6 +287,14 @@ Java_com_movtery_zalithlauncher_utils_device_VulkanChecker_nativeCheckVulkan(
     LOG_I("Found %u physical device(s), inspecting the one with the highest api version (via %s).",
           (unsigned int) deviceCount, versionVia);
 
+    VkPhysicalDeviceProperties selectedProperties;
+    pvkGetPhysicalDeviceProperties(physicalDevice, &selectedProperties);
+    LOG_I("Selected Vulkan device: %s (vendor=0x%04x, device=0x%04x, driverVersion=%u)",
+          selectedProperties.deviceName,
+          selectedProperties.vendorID,
+          selectedProperties.deviceID,
+          selectedProperties.driverVersion);
+
     // 部分驱动仅在实例版本中携带真实补丁号，设备 apiVersion 的 patch 恒为 0
     if (VK_API_VERSION_MAJOR(deviceApiVersion) == VK_API_VERSION_MAJOR(instanceApiVersion) &&
         VK_API_VERSION_MINOR(deviceApiVersion) == VK_API_VERSION_MINOR(instanceApiVersion) &&
@@ -412,6 +420,15 @@ Java_com_movtery_zalithlauncher_utils_device_VulkanChecker_nativeCheckVulkan(
     } else {
         LOG_E("Neither vkGetPhysicalDeviceFeatures2 nor vkGetPhysicalDeviceFeatures available.");
     }
+
+    LOG_I("Vulkan feature support: multiDrawIndirect=%u, vertexAttributeInstanceRateDivisor=%u, "
+          "fillModeNonSolid=%u, drawIndirectFirstInstance=%u, samplerAnisotropy=%u, "
+          "shaderDrawParameters=%u, timelineSemaphore=%u, hostQueryReset=%u, "
+          "synchronization2=%u, dynamicRendering=%u",
+          multiDrawIndirect, vertexAttributeInstanceRateDivisor,
+          fillModeNonSolid, drawIndirectFirstInstance, samplerAnisotropy,
+          shaderDrawParameters, timelineSemaphore, hostQueryReset,
+          synchronization2, dynamicRendering);
 
 #define PUT_FEAT(key, val) do { \
         jstring _k = (*env)->NewStringUTF(env, key); \
