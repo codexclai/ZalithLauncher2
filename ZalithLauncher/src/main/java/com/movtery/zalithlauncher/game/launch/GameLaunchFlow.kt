@@ -406,11 +406,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
                     )
                 }
                 GraphicsApi.DEFAULT_OPENGL -> {
-                    when {
-                        previousBackend == null ->
-                            MCOptions.setPreferredGraphicsBackend(version, "opengl", onlyIfMissing = true)
-                        previousBackend == "vulkan" && !useNativeVulkan ->
-                            MCOptions.setPreferredGraphicsBackend(version, "opengl")
+                    if (previousBackend != "vulkan" || !useNativeVulkan) {
+                        MCOptions.setPreferredGraphicsBackend(version, "opengl")
                     }
                 }
                 GraphicsApi.VULKAN -> {
