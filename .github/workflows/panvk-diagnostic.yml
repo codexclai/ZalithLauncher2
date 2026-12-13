@@ -115,7 +115,8 @@ jobs:
           "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='com.movtery.zalithlauncher.v2'"
           "$build_tools/apksigner" verify --verbose "$apk"
 
-          built_cert="$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          cert_output="$("$build_tools/apksigner" verify --print-certs "$apk")"
+          built_cert="$(printf '%s\\n' "$cert_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           test -n "$built_cert"
           echo "Verified: release APK is signed with the newly generated custom release key ($built_cert)."
           echo "::warning::This signature differs from official Zalith. Uninstall the official app before installing this build; uninstalling may erase launcher data."
