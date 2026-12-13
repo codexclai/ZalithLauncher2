@@ -37,7 +37,7 @@ static bool checkDriverGpuFamily(const char* vendor, const char* renderer, const
     if (!vendor || !renderer)
         return false;
     if (gpu_family && strcmp(gpu_family, "mali") == 0)
-        return strcmp(vendor, "ARM") == 0 && strstr(renderer, "Mali") != NULL;
+        return strstr(vendor, "ARM") != NULL && strstr(renderer, "Mali") != NULL;
     if (gpu_family && strcmp(gpu_family, "any") == 0)
         return true;
     return strcmp(vendor, "Qualcomm") == 0 && strstr(renderer, "Adreno") != NULL;
@@ -151,7 +151,9 @@ void* loadCustomVulkan(const char* driver_lib, const char* native_dir, const cha
 
     void* libvulkan = linker_ns_dlopen_unique(cache_dir, "libvulkan.so", RTLD_LOCAL | RTLD_NOW);
     if (!libvulkan) {
-        setDriverError("failed to load the system libvulkan.so loader");
+        const char* linker_error = linker_ns_last_error();
+        setDriverError("failed to load the system libvulkan.so loader: %.190s",
+                       (linker_error && *linker_error) ? linker_error : "no linker detail");
         dlclose(dl_android);
         dlclose(linkerhook);
         dlclose(driver_handle);
