@@ -82,7 +82,8 @@ bool linker_ns_load(const char* lib_search_path) {
 
     void* ld_android_handle = loader_dlopen("ld-android.so", RTLD_LAZY, &dlopen);
     if (!ld_android_handle) {
-        set_linker_error("cannot open ld-android.so: %s", dlerror() ? dlerror() : "unknown linker error");
+        const char* error = dlerror();
+        set_linker_error("cannot open ld-android.so: %s", error ? error : "unknown linker error");
         return false;
     }
 
