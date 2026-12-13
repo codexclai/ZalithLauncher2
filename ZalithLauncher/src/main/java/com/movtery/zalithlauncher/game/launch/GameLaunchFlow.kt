@@ -371,7 +371,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
         val shouldProbeVulkan = hasNativeVulkan && when (graphicsApi) {
             GraphicsApi.OPENGL -> false
             GraphicsApi.DEFAULT_OPENGL -> previousBackend == "vulkan"
-            GraphicsApi.DEFAULT -> previousBackend != "opengl"
+            GraphicsApi.DEFAULT -> true
             GraphicsApi.VULKAN -> true
         }
 
@@ -388,7 +388,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
         val useNativeVulkan = when (graphicsApi) {
             GraphicsApi.OPENGL -> false
             GraphicsApi.DEFAULT_OPENGL -> previousBackend == "vulkan" && vulkanSupported
-            GraphicsApi.DEFAULT -> previousBackend != "opengl" && vulkanSupported
+            GraphicsApi.DEFAULT -> vulkanSupported
             GraphicsApi.VULKAN -> vulkanSupported
         }
 
@@ -398,9 +398,11 @@ class GameLaunchFlow(scope: CoroutineScope) {
                     MCOptions.setPreferredGraphicsBackend(version, "opengl")
                 }
                 GraphicsApi.DEFAULT -> {
+                    // Keep Minecraft's own crash-aware automatic selection.
+                    // PanVK must pass Zalith's version-specific capability check first.
                     MCOptions.setPreferredGraphicsBackend(
                         version,
-                        if (useNativeVulkan) "vulkan" else "opengl"
+                        if (useNativeVulkan) "default" else "opengl"
                     )
                 }
                 GraphicsApi.DEFAULT_OPENGL -> {
