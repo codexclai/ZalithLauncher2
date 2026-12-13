@@ -1,4 +1,4 @@
-name: PanVK loader diagnostic APK
+name: Galaxy A07 production release
 
 on:
   workflow_dispatch:
@@ -10,8 +10,14 @@ permissions:
   contents: read
 
 jobs:
-  build-arm64-debug:
+  build-arm64-release:
     runs-on: ubuntu-latest
+    env:
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+      OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      LEGAL_DOCS_TOKEN: ${{ secrets.LEGAL_DOCS_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -54,14 +60,22 @@ jobs:
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
-      - name: Build ARM64 debug APK
+      - name: Build optimized ARM64 release APK
         run: |
           chmod +x gradlew
-          ./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+          ./gradlew --no-daemon ZalithLauncher:assembleRelease -Darch=arm64
 
-      - name: Upload diagnostic APK
+      - name: Verify package ID and release signature
+        run: |
+          apk="$(find ZalithLauncher/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$apk"
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$build_tools/aapt" dump badging "$apk" | grep -F "package: name='com.movtery.zalithlauncher.v2'"
+          "$build_tools/apksigner" verify --verbose "$apk"
+
+      - name: Upload final release candidate
         uses: actions/upload-artifact@v7
         with:
-          name: zalith-panvk-diagnostic-arm64
-          path: ZalithLauncher/build/outputs/apk/debug/*.apk
+          name: zalith-galaxy-a07-release-arm64
+          path: ZalithLauncher/build/outputs/apk/release/*.apk
           if-no-files-found: error
