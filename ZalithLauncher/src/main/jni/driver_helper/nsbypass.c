@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <elf.h>
+#include <errno.h>
 
 #define OP_MS 0b11111100000000000000000000000000
 #define BL_OP 0b10010100000000000000000000000000
@@ -109,18 +110,49 @@ void* linker_ns_dlopen_unique(const char* tmpdir, const char* name, int flags) {
     char pathbuf[PATH_MAX];
     static uint16_t patch_id;
     int patch_fd, real_fd;
-    snprintf(pathbuf, PATH_MAX, "%s/%d_p.so", tmpdir, patch_id);
+
+    if (!tmpdir || !*tmpdir) {
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp", "PanVK loader: TMPDIR is empty");
+        return NULL;
+    }
+
+    int path_len = snprintf(pathbuf, PATH_MAX, "%s/%d_p.so", tmpdir, patch_id);
+    if (path_len < 0 || path_len >= PATH_MAX) {
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp", "PanVK loader: temporary path is too long");
+        return NULL;
+    }
+
     patch_fd = open(pathbuf, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR);
-    if (patch_fd == -1) return NULL;
-    snprintf(pathbuf, PATH_MAX, "%s/%s", SEARCH_PATH, name);
+    if (patch_fd == -1) {
+        int saved_errno = errno;
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp",
+                            "PanVK loader: cannot create %s: errno=%d (%s)",
+                            pathbuf, saved_errno, strerror(saved_errno));
+        return NULL;
+    }
+
+    path_len = snprintf(pathbuf, PATH_MAX, "%s/%s", SEARCH_PATH, name);
+    if (path_len < 0 || path_len >= PATH_MAX) {
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp", "PanVK loader: system loader path is too long");
+        close(patch_fd);
+        return NULL;
+    }
+
     real_fd = open(pathbuf, O_RDONLY);
-    if (real_fd == -1)
-    {
+    if (real_fd == -1) {
+        int saved_errno = errno;
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp",
+                            "PanVK loader: cannot open %s: errno=%d (%s)",
+                            pathbuf, saved_errno, strerror(saved_errno));
         close(patch_fd);
         return NULL;
     }
 
     if (!patch_elf_soname(patch_fd, real_fd, patch_id)) {
+        int saved_errno = errno;
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp",
+                            "PanVK loader: patch_elf_soname failed for %s (errno=%d: %s)",
+                            name, saved_errno, strerror(saved_errno));
         close(patch_fd);
         close(real_fd);
         return NULL;
@@ -132,7 +164,17 @@ void* linker_ns_dlopen_unique(const char* tmpdir, const char* name, int flags) {
         .library_namespace = driver_namespace
     };
     snprintf(pathbuf, PATH_MAX, "/proc/self/fd/%d", patch_fd);
-    return android_dlopen_ext(pathbuf, flags, &extinfo);
+    void* handle = android_dlopen_ext(pathbuf, flags, &extinfo);
+    if (!handle) {
+        const char* error = dlerror();
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp",
+                            "PanVK loader: android_dlopen_ext failed for %s: %s",
+                            pathbuf, error ? error : "no dlerror detail");
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, "DriverSupp",
+                            "PanVK loader: successfully loaded %s", name);
+    }
+    return handle;
 #else
     return NULL;
 #endif
@@ -147,11 +189,20 @@ bool patch_elf_soname(int patchfd, int realfd, uint16_t patchid) {
         return false;
 
     char* target = mmap(NULL, realstat.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, patchfd, 0);
-    if (!target)
+    if (target == MAP_FAILED) {
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp",
+                            "PanVK loader: mmap temporary ELF failed: errno=%d (%s)",
+                            errno, strerror(errno));
         return false;
+    }
 
-    if (read(realfd, target, realstat.st_size) != realstat.st_size)
+    ssize_t bytes_read = read(realfd, target, realstat.st_size);
+    if (bytes_read != realstat.st_size)
     {
+        int saved_errno = errno;
+        __android_log_print(ANDROID_LOG_ERROR, "DriverSupp",
+                            "PanVK loader: reading system ELF failed (%zd/%lld bytes, errno=%d: %s)",
+                            bytes_read, (long long)realstat.st_size, saved_errno, strerror(saved_errno));
         munmap(target, realstat.st_size);
         return false;
     }
