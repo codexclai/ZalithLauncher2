@@ -109,13 +109,13 @@ void* loadCustomVulkan(const char* driver_lib, const char* native_dir, const cha
         return NULL;
     }
     if (!linker_ns_load(native_dir)) {
-        setDriverError("failed to create the driver namespace");
+        setDriverError("failed to create the driver namespace: %.190s", linker_ns_last_error());
         return NULL;
     }
 
     void* linkerhook = linker_ns_dlopen("liblinkerhook.so", RTLD_LOCAL | RTLD_NOW);
     if (!linkerhook) {
-        setDriverError("failed to load liblinkerhook.so");
+        setDriverError("failed to load liblinkerhook.so: %.180s", linker_ns_last_error());
         return NULL;
     }
 
@@ -123,14 +123,14 @@ void* loadCustomVulkan(const char* driver_lib, const char* native_dir, const cha
     void* driver_handle = linker_ns_dlopen(target_driver, RTLD_LOCAL | RTLD_NOW);
 
     if (!driver_handle) {
-        setDriverError("failed to load %s", target_driver);
+        setDriverError("failed to load %s: %.170s", target_driver, linker_ns_last_error());
         dlclose(linkerhook);
         return NULL;
     }
 
     void* dl_android = linker_ns_dlopen("libdl_android.so", RTLD_LOCAL | RTLD_LAZY);
     if (!dl_android) {
-        setDriverError("failed to load libdl_android.so");
+        setDriverError("failed to load libdl_android.so: %.170s", linker_ns_last_error());
         dlclose(linkerhook);
         dlclose(driver_handle);
         return NULL;
