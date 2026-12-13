@@ -29,9 +29,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "MCOptions"
+private const val PREFERRED_GRAPHICS_BACKEND = "preferredGraphicsBackend"
 
 object MCOptions {
     private val lock = Any()
@@ -114,6 +117,92 @@ object MCOptions {
     }
 
     fun containsKey(key: String): Boolean = parameterMap.containsKey(key)
+
+    /**
+     * Read Minecraft's native graphics-backend preference from this version's options.txt.
+     * Minecraft 26.2+ uses: default, opengl, or vulkan.
+     */
+    fun getPreferredGraphicsBackend(version: Version): String? {
+        val optionsFile = File(version.getGameDir(), "options.txt")
+        if (!optionsFile.isFile) return null
+        return runCatching {
+            optionsFile.useLines { lines ->
+                lines.firstOrNull { it.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND }
+                    ?.substringAfter(':')
+                    ?.trim()
+            }
+        }.onFailure {
+            Logger.warning(TAG, "Failed to read Minecraft's preferred graphics backend.", it)
+        }.getOrNull()
+    }
+
+    /**
+     * Apply a graphics-backend preference without disturbing the rest of options.txt.
+     * When onlyIfMissing is true, an existing in-game choice is deliberately preserved.
+     */
+    fun setPreferredGraphicsBackend(
+        version: Version,
+        backend: String,
+        onlyIfMissing: Boolean = false
+    ): String? {
+        require(backend == "default" || backend == "opengl" || backend == "vulkan") {
+            "Unsupported Minecraft graphics backend: $backend"
+        }
+
+        val optionsFile = File(version.getGameDir(), "options.txt")
+        val parent = optionsFile.absoluteFile.parentFile
+        val tempFile = File(parent, "${optionsFile.name}.zalith.tmp")
+
+        return runCatching {
+            parent?.let { if (!it.isDirectory) it.mkdirs() }
+            val lines = if (optionsFile.isFile) optionsFile.readLines() else emptyList()
+            val currentIndex = lines.indexOfFirst {
+                it.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND
+            }
+            val currentValue = lines.getOrNull(currentIndex)
+                ?.substringAfter(':')
+                ?.trim()
+
+            if (onlyIfMissing && currentValue != null) return currentValue
+
+            val output = buildList {
+                var inserted = false
+                lines.forEach { line ->
+                    if (line.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND) {
+                        if (!inserted) {
+                            add("$PREFERRED_GRAPHICS_BACKEND:$backend")
+                            inserted = true
+                        }
+                    } else {
+                        add(line)
+                    }
+                }
+                if (!inserted) add("$PREFERRED_GRAPHICS_BACKEND:$backend")
+            }
+
+            tempFile.writeText(output.joinToString("\n", postfix = "\n"))
+            runCatching {
+                Files.move(
+                    tempFile.toPath(),
+                    optionsFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            }.getOrElse {
+                Files.move(
+                    tempFile.toPath(),
+                    optionsFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+
+            Logger.info(TAG, "Minecraft preferred graphics backend set to '$backend'.")
+            backend
+        }.onFailure {
+            tempFile.delete()
+            Logger.warning(TAG, "Failed to apply Minecraft's preferred graphics backend '$backend'.", it)
+        }.getOrNull()
+    }
 
     fun save() {
         synchronized(lock) {
