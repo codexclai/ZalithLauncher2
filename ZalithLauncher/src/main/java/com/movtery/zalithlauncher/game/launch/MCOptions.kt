@@ -153,55 +153,63 @@ object MCOptions {
         val parent = optionsFile.absoluteFile.parentFile
         val tempFile = File(parent, "${optionsFile.name}.zalith.tmp")
 
-        return runCatching {
-            parent?.let { if (!it.isDirectory) it.mkdirs() }
-            val lines = if (optionsFile.isFile) optionsFile.readLines() else emptyList()
-            val currentIndex = lines.indexOfFirst {
-                it.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND
-            }
-            val currentValue = lines.getOrNull(currentIndex)
-                ?.substringAfter(':')
-                ?.trim()
-
-            if (onlyIfMissing && currentValue != null) return currentValue
-
-            val output = buildList {
-                var inserted = false
-                lines.forEach { line ->
-                    if (line.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND) {
-                        if (!inserted) {
-                            add("$PREFERRED_GRAPHICS_BACKEND:$backend")
-                            inserted = true
-                        }
-                    } else {
-                        add(line)
-                    }
-                }
-                if (!inserted) add("$PREFERRED_GRAPHICS_BACKEND:$backend")
-            }
-
-            tempFile.writeText(output.joinToString("\n", postfix = "\n"))
+        return synchronized(lock) {
             runCatching {
-                Files.move(
-                    tempFile.toPath(),
-                    optionsFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-                )
-            }.getOrElse {
-                Files.move(
-                    tempFile.toPath(),
-                    optionsFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            }
+                parent?.let { if (!it.isDirectory) it.mkdirs() }
+                val lines = if (optionsFile.isFile) optionsFile.readLines() else emptyList()
+                val currentIndex = lines.indexOfFirst {
+                    it.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND
+                }
+                val currentValue = lines.getOrNull(currentIndex)
+                    ?.substringAfter(':')
+                    ?.trim()
 
-            Logger.info(TAG, "Minecraft preferred graphics backend set to '$backend'.")
-            backend
-        }.onFailure {
-            tempFile.delete()
-            Logger.warning(TAG, "Failed to apply Minecraft's preferred graphics backend '$backend'.", it)
-        }.getOrNull()
+                if (onlyIfMissing && currentValue != null) return@runCatching currentValue
+
+                val output = buildList {
+                    var inserted = false
+                    lines.forEach { line ->
+                        if (line.substringBefore(':') == PREFERRED_GRAPHICS_BACKEND) {
+                            if (!inserted) {
+                                add("$PREFERRED_GRAPHICS_BACKEND:$backend")
+                                inserted = true
+                            }
+                        } else {
+                            add(line)
+                        }
+                    }
+                    if (!inserted) add("$PREFERRED_GRAPHICS_BACKEND:$backend")
+                }
+
+                tempFile.writeText(output.joinToString("\n", postfix = "\n"))
+                runCatching {
+                    Files.move(
+                        tempFile.toPath(),
+                        optionsFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE
+                    )
+                }.getOrElse {
+                    Files.move(
+                        tempFile.toPath(),
+                        optionsFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                }
+
+                Logger.info(TAG, "Minecraft preferred graphics backend set to '$backend'.")
+                backend
+            }.onSuccess {
+                // Atomic replacement can detach the existing FileObserver from the new inode.
+                if (::version.isInitialized) {
+                    setupFileObserver()
+                    loadInternal()
+                }
+            }.onFailure {
+                tempFile.delete()
+                Logger.warning(TAG, "Failed to apply Minecraft's preferred graphics backend '$backend'.", it)
+            }.getOrNull()
+        }
     }
 
     fun save() {
