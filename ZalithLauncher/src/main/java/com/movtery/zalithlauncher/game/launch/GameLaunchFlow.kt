@@ -431,9 +431,9 @@ class GameLaunchFlow(scope: CoroutineScope) {
                         RendererSettings.nativeVulkanAutoAttempt.save(autoAttemptKey)
                     }
                     if (autoVulkanWasResetAfterFailure) {
-                        Logger.warning(TAG, "Minecraft previously reset its native Vulkan preference after a failed startup; keeping OpenGL until the selected driver or Vulkan requirements change.")
+                        android.util.Log.w("GameLaunchFlow", "Minecraft previously reset its native Vulkan preference after a failed startup; keeping OpenGL until the selected driver or Vulkan requirements change.")
                     } else if (manuallyPinnedOpenGl) {
-                        Logger.info(TAG, "Respecting the existing OpenGL selection for this Minecraft version.")
+                        android.util.Log.i("GameLaunchFlow", "Respecting the existing OpenGL selection for this Minecraft version.")
                     }
                 }
                 GraphicsApi.DEFAULT_OPENGL -> {
@@ -465,4 +465,4 @@ class GameLaunchFlow(scope: CoroutineScope) {
             throw LaunchRendererDeclined()
         }
     }
-}}
+}
