@@ -30,6 +30,7 @@ import com.movtery.zalithlauncher.BuildKeys
 import com.movtery.zalithlauncher.context.GlobalContext
 import com.movtery.zalithlauncher.game.launch.LogName
 import com.movtery.zalithlauncher.game.path.getVersionsHome
+import com.movtery.zalithlauncher.game.plugin.driver.DriverPluginManager
 import com.movtery.zalithlauncher.game.renderer.SimpleRendererInfo
 import com.movtery.zalithlauncher.game.support.touch_controller.VibrationHandler
 import com.movtery.zalithlauncher.path.PathManager
@@ -42,6 +43,7 @@ import com.movtery.zalithlauncher.utils.GSON
 import com.movtery.zalithlauncher.utils.file.readText
 import com.movtery.zalithlauncher.utils.logging.Logger
 import com.movtery.zalithlauncher.utils.platform.getMaxMemoryForSettings
+import com.movtery.zalithlauncher.utils.platform.getTotalMemory
 import com.movtery.zalithlauncher.utils.string.isNotEmptyOrBlank
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -251,9 +253,26 @@ class Version(
 
     fun getServerIp(): String? = versionConfig.serverIp.takeIf { it.isNotEmptyOrBlank() }
 
-    fun getRamAllocation(context: Context = GlobalContext): Int = versionConfig.ramAllocation.takeIf { it >= 256 }?.let {
-        min(it, getMaxMemoryForSettings(context))
-    } ?: GameSettings.ramAllocation.getOrMin()
+    fun getRamAllocation(context: Context = GlobalContext): Int {
+        val requested = versionConfig.ramAllocation.takeIf { it >= 256 }?.let {
+            min(it, getMaxMemoryForSettings(context))
+        } ?: GameSettings.ramAllocation.getOrMin()
+
+        // PanVK's mobile guidance recommends a ~600 MiB Java heap on devices
+        // with 4 GiB RAM or less because the Mali GPU shares system memory.
+        // Apply this only when PanVK is actually the selected driver, preserve
+        // lower user values, and leave larger-RAM devices/user allocations alone.
+        val panvkSelected = !isZinkPreferSystemDriverEnabled() &&
+                runCatching { DriverPluginManager.getDriver(getDriver()).lib == "libvulkan_panfrost.so" }
+                    .getOrDefault(false)
+        val lowMemoryDevice = getTotalMemory(context) <= 4L * 1024L * 1024L * 1024L
+        val applied = if (panvkSelected && lowMemoryDevice) min(requested, 600) else requested
+
+        if (applied != requested) {
+            Logger.info(TAG, "PanVK low-memory safety cap: requested ${requested} MiB, using ${applied} MiB on a device with 4 GiB RAM or less.")
+        }
+        return applied
+    }
 
     fun getTouchVibrateDuration(): Int? = versionConfig.touchVibrateDuration.takeIf { it >= 80 }
 
