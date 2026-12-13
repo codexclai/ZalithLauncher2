@@ -19,7 +19,6 @@ jobs:
     env:
       OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-      LEGAL_DOCS_TOKEN: ${{ secrets.LEGAL_DOCS_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -62,10 +61,29 @@ jobs:
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
+      - name: Prepare verified official legal documents
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/zalith-upstream-2.9.3.apk \
+            "https://github.com/ZalithLauncher/ZalithLauncher2/releases/download/2.9.3/ZalithLauncher-2.9.3-arm64-v8a.apk"
+          mkdir -p /tmp/zalith-legal-extract /tmp/zalith-legal-source
+          unzip -q /tmp/zalith-upstream-2.9.3.apk 'assets/legal/*' -d /tmp/zalith-legal-extract
+          cp -a /tmp/zalith-legal-extract/assets/legal/. /tmp/zalith-legal-source/
+          while read -r expected relative; do
+            [ -z "$expected" ] && continue
+            test -f "/tmp/zalith-legal-source/$relative"
+            actual="$(sha256sum "/tmp/zalith-legal-source/$relative" | awk '{print $1}')"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Official 2.9.3 legal document hash mismatch: $relative"
+              exit 1
+            fi
+          done < ZalithLauncher/legal-docs.sha256
+          echo "All official legal documents match the source manifest."
+
       - name: Build optimized ARM64 release APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon ZalithLauncher:assembleRelease -Darch=arm64
+          ./gradlew --no-daemon ZalithLauncher:assembleRelease -Darch=arm64 -Plegal_docs_local_dir=/tmp/zalith-legal-source
 
       - name: Verify package ID and release signature
         run: |
@@ -76,8 +94,6 @@ jobs:
           "$build_tools/apksigner" verify --verbose "$apk"
 
           # Do not ship an APK that cannot update the official Zalith 2.9.3 install.
-          curl -fL --retry 3 -o /tmp/zalith-upstream-2.9.3.apk \
-            "https://github.com/ZalithLauncher/ZalithLauncher2/releases/download/2.9.3/ZalithLauncher-2.9.3-arm64-v8a.apk"
           built_cert="$("$build_tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           upstream_cert="$("$build_tools/apksigner" verify --print-certs /tmp/zalith-upstream-2.9.3.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
           test -n "$built_cert"
