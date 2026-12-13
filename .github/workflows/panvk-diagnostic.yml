@@ -66,6 +66,8 @@ jobs:
           set -euo pipefail
           store_password="$(openssl rand -hex 24)"
           key_password="$(openssl rand -hex 24)"
+          mkdir -p ZalithLauncher
+          rm -f ZalithLauncher/zalith_launcher.jks
           keytool -genkeypair -noprompt -keystore ZalithLauncher/zalith_launcher.jks \
             -storepass "$store_password" -keypass "$key_password" \
             -alias movtery_zalith -keyalg RSA -keysize 3072 -validity 10000 \
