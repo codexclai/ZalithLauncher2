@@ -19,6 +19,8 @@ jobs:
     env:
       OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -60,6 +62,19 @@ jobs:
           ndk="$ANDROID_HOME/ndk/25.2.9519653"
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - name: Verify official release signing credentials
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$STORE_PASSWORD" || { echo "::error::Missing STORE_PASSWORD Actions secret."; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::Missing KEY_PASSWORD Actions secret."; exit 1; }
+          keytool -list -keystore ZalithLauncher/zalith_launcher.jks -storepass "$STORE_PASSWORD" -alias movtery_zalith >/dev/null
+          keytool -certreq -alias movtery_zalith -keystore ZalithLauncher/zalith_launcher.jks -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -file /tmp/zalith-signing-preflight.csr -noprompt >/dev/null
+          rm -f /tmp/zalith-signing-preflight.csr
+          echo "Official release signing credentials are valid."
 
       - name: Prepare verified official legal documents
         run: |
